@@ -11,6 +11,7 @@ import { defineConfig } from 'tsdown';
 export default defineConfig({
   entry: {
     index: 'src/index.ts',
+    interrupt: 'src/interrupt.ts',
     latticelibrary: 'src/latticelibrary.ts',
     multi: 'src/multi.ts',
     numerics: 'src/numerics.ts',

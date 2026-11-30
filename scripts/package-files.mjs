@@ -12,7 +12,8 @@ import path from 'node:path';
 // and BREAKING_CHANGES.md. The grid pager: +6 for dist/pager.js, its
 // declaration (PagerOptions and PagerStats are public types) and the four
 // dist/far/ store modules, which stay internal (no declarations).
-const PACKAGE_FILE_COUNT_CEILING = 143;
+// picovoxel/interrupt: +2 for dist/interrupt.js and its declaration.
+const PACKAGE_FILE_COUNT_CEILING = 145;
 
 export const PACKAGE_FILES = [
   'BREAKING_CHANGES.md',
@@ -38,6 +39,8 @@ export const PACKAGE_FILES = [
   'dist/glb.js',
   'dist/index.d.ts',
   'dist/index.js',
+  'dist/interrupt.d.ts',
+  'dist/interrupt.js',
   'dist/lanes.js',
   'dist/lattice.d.ts',
   'dist/lattice.js',

@@ -19,7 +19,9 @@
  * The `code` of a {@link PicoError}. `PICO_OUT_OF_MEMORY` means the wasm heap is
  * exhausted: an allocation failed at the 4 GiB wasm32 limit, in the facade or in
  * native code. `PICO_INVALID_HANDLE` means a native call was given a handle its
- * Library instance does not hold.
+ * Library instance does not hold. `PICO_INTERRUPTED` means a native call was
+ * stopped through `picovoxel/interrupt`: its epoch was cancelled before it
+ * finished, nothing it produced was kept, and its operands are unchanged.
  */
 export type PicoErrorCode =
   | 'PICO_INVALID_HANDLE'
@@ -34,7 +36,8 @@ export type PicoErrorCode =
   | 'PICO_VDB_NO_COMPATIBLE_FIELD'
   | 'PICO_LANE_LOOSENED'
   | 'PICO_LANE_EXPORT'
-  | 'PICO_NOT_IMPLEMENTED';
+  | 'PICO_NOT_IMPLEMENTED'
+  | 'PICO_INTERRUPTED';
 
 export class PicoError extends Error {
   code: PicoErrorCode;
@@ -47,10 +50,11 @@ export class PicoError extends Error {
 }
 
 /**
- * Asks one wasm module whether a native exception is its C++ `std::bad_alloc`.
- * Returns false for an exception the module did not throw.
+ * Asks one wasm module whether a native exception is its C++ `std::bad_alloc`
+ * (true) or its `PicoGK::Interrupted` (`'interrupted'`, a call stopped by the
+ * interrupt words). Returns false for an exception the module did not throw.
  */
-export type OutOfMemoryProbe = (exception: WebAssembly.Exception) => boolean;
+export type OutOfMemoryProbe = (exception: WebAssembly.Exception) => boolean | 'interrupted';
 
 // Weak, so a runtime that is garbage collected without dispose() leaves nothing
 // behind: the owner keeps its probe alive, and the set only refers to it.
@@ -70,14 +74,15 @@ export function registerOutOfMemoryProbe(owner: object, probe: OutOfMemoryProbe)
   };
 }
 
-/** True when a registered module identifies `exception` as its own `std::bad_alloc`. */
-function isNativeOutOfMemory(exception: WebAssembly.Exception): boolean {
+/** What a registered module identifies `exception` as; false when none claims it. */
+function nativeKind(exception: WebAssembly.Exception): boolean | 'interrupted' {
   for (const reference of probes) {
     const probe = reference.deref();
     if (probe === undefined) {
       probes.delete(reference);
-    } else if (probe(exception)) {
-      return true;
+    } else {
+      const kind = probe(exception);
+      if (kind !== false) return kind;
     }
   }
   return false;
@@ -124,7 +129,16 @@ export function guard<A extends unknown[], R>(
       // is roGet's std::out_of_range, so attribute it accordingly rather than emit a
       // generic failure the caller cannot act on.
       const detail = describe(...args);
-      if (cause instanceof WebAssembly.Exception && isNativeOutOfMemory(cause)) {
+      const kind = cause instanceof WebAssembly.Exception ? nativeKind(cause) : false;
+      if (kind === 'interrupted') {
+        throw new PicoError(
+          'PICO_INTERRUPTED',
+          `${operation} was interrupted${detail ? ` (${detail})` : ''}: its epoch was cancelled through the ` +
+            'interrupt words before it finished. Nothing it produced was kept; its operands are unchanged.',
+          { cause },
+        );
+      }
+      if (kind) {
         throw outOfMemoryError(operation, { detail, cause });
       }
       if (cause instanceof WebAssembly.Exception) {

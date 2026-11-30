@@ -485,7 +485,8 @@ function createOutOfMemoryProbe({ module, raw }: RuntimeParts): OutOfMemoryProbe
       throw exception;
     }, 'v');
     try {
-      return raw.Library_nExceptionKind(rethrow) === 1;
+      const kind = raw.Library_nExceptionKind(rethrow);
+      return kind === 2 ? 'interrupted' : kind === 1;
     } catch {
       return false;
     } finally {

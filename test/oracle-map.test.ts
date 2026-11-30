@@ -153,6 +153,19 @@ const ORACLES: Record<string, OracleTest[]> = {
       oracle: 'throws of known type: a real heap exhaustion and a bogus handle',
     },
   ],
+  Library_pnInterruptWords: [
+    {
+      file: 'interrupt.test.ts',
+      title: 'Library_pnInterruptWords: two aligned words the facade reads and writes',
+      oracle: 'the words the facade wrote, read back from linear memory',
+    },
+    {
+      file: 'interrupt.test.ts',
+      title: 'a cancelled offset, smoothen and doubleOffset throw PICO_INTERRUPTED and keep nothing',
+      via: 'interrupt.cancel(',
+      oracle: 'the uninterrupted call, hash for hash',
+    },
+  ],
   Lattice_AddSpheres: [
     {
       file: TIER2,

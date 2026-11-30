@@ -9,6 +9,7 @@ const src = (rel: string) => fileURLToPath(new URL(`./src/${rel}`, import.meta.u
 const SELF_REFERENCE: Record<string, string> = {
   picovoxel: src('index.ts'),
   'picovoxel/multi': src('multi.ts'),
+  'picovoxel/interrupt': src('interrupt.ts'),
   'picovoxel/three': src('three.ts'),
   'picovoxel/shapekernel': src('shapekernel.ts'),
   'picovoxel/latticelibrary': src('latticelibrary.ts'),

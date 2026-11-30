@@ -171,6 +171,32 @@ The package test runs this form, and `locateFile` on the serial entry, against t
 
 A simpler form passes the compiled module directly: `createPico({ wasmModule })` or `createPicoRuntime({ wasmModule })`. It must be compiled from the same entry's `.wasm`; a module from another build or variant is rejected with `PICO_WASM_INIT_FAILED` before instantiation. It cannot be combined with `wasm.instantiateWasm`.
 
+## Cancelling a call in flight
+
+`picovoxel/interrupt` stops a running offset, voxelize or mesh call from another thread. `createInterrupt(pico)` returns the session's interrupt control. `begin()` opens an epoch, which the native calls started after it capture. `cancel(epoch)` on the main thread, or `cancelInterrupt(words, epoch)` on any thread that received `words`, stops the calls of that epoch at their next check. A stopped call throws `PicoError` with code `PICO_INTERRUPTED`, keeps nothing it produced and leaves its operands unchanged. A cancel aimed at an earlier epoch never stops a later call.
+
+```js
+import { createPico, PicoError } from 'picovoxel/multi';
+import { createInterrupt } from 'picovoxel/interrupt';
+
+const pico = await createPico();
+const interrupt = createInterrupt(pico);
+const canceller = new Worker(new URL('./canceller.js', import.meta.url), { type: 'module' });
+canceller.postMessage(interrupt.words); // the worker calls cancelInterrupt(words, epoch)
+
+const sphere = pico.createVoxels({ shape: 'sphere', radius: 20 });
+canceller.postMessage({ epoch: interrupt.begin() });
+try {
+  sphere.offset({ distance: 2 });
+} catch (error) {
+  if (!(error instanceof PicoError && error.code === 'PICO_INTERRUPTED')) throw error;
+}
+```
+
+The check runs per step of the offset family, per mask leaf of the voxelizer and between the mesher's stages, so a cancel stops a call within a few tens of milliseconds on the pthreads build. A cancel that lands after a call's last check lets the call finish. Fills, booleans, GLB export and the inner loops of the fast-sweeping offset engine run to completion.
+
+In-call stops need shared memory: `interrupt.shared` is true only on `picovoxel/multi` on a cross-origin isolated page or in Node. On the serial build a synchronous call blocks the only thread, so a cancel lands between calls and stops the next call of its epoch at its first check.
+
 ## See also
 
 - [Lanes](lanes.md)

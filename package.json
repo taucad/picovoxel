@@ -66,6 +66,20 @@
         "default": "./dist/multi.js"
       }
     },
+    "./interrupt": {
+      "import": {
+        "types": "./dist/interrupt.d.ts",
+        "default": "./dist/interrupt.js"
+      },
+      "require": {
+        "types": "./dist/cjs-error.d.cts",
+        "default": "./dist/cjs-error.cjs"
+      },
+      "default": {
+        "types": "./dist/interrupt.d.ts",
+        "default": "./dist/interrupt.js"
+      }
+    },
     "./latticelibrary": {
       "import": {
         "types": "./dist/latticelibrary.d.ts",

@@ -171,6 +171,11 @@ export const BULK_FUNCTIONS = [
     cwrapReturn: 'number',
     args: [{ name: 'pfnRethrow', type: 'PKPFnRethrow', cwrap: 'number' }],
   },
+  {
+    name: 'Library_pnInterruptWords',
+    cwrapReturn: 'number',
+    args: [],
+  },
   // The properties TU (src/pico-props.cpp) — volume/area/bounds in one crossing.
   {
     name: 'Voxels_GetProperties',

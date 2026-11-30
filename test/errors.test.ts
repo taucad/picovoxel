@@ -84,6 +84,25 @@ test('guard: a WebAssembly.Exception a probe identifies as std::bad_alloc -> PIC
   assert.equal(seen.length, 2, 'an unregistered probe is not consulted');
 });
 
+test('guard: a WebAssembly.Exception a probe identifies as PicoGK::Interrupted -> PICO_INTERRUPTED', () => {
+  const boom = syntheticException();
+  const unregister = registerOutOfMemoryProbe({}, (exception) =>
+    exception === boom ? 'interrupted' : false,
+  );
+  try {
+    const error = grab(guard('Voxels_Offset', throwing(boom), () => 'distance=2'));
+    expectCode(error, 'PICO_INTERRUPTED');
+    assert.match(error.message, /Voxels_Offset was interrupted \(distance=2\)/);
+    assert.match(error.message, /operands are unchanged/);
+    assert.equal(error.cause, boom, 'original throw preserved as cause');
+    const bare = grab(guard('Voxels_Offset', throwing(boom)));
+    expectCode(bare, 'PICO_INTERRUPTED');
+    assert.match(bare.message, /^Voxels_Offset was interrupted: /u);
+  } finally {
+    unregister();
+  }
+});
+
 test('guard: a probe whose owner was collected is dropped, not called', () => {
   // A WeakRef whose target is already gone, standing in for a collected runtime.
   vi.stubGlobal(

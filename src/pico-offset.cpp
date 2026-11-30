@@ -275,6 +275,7 @@ PICOGK_API void Voxels_OffsetTuned(     PKINSTANCE      hLib,
         // intersection with) the input restores that, at the cost of one CSG.
         const int32_t nGuard = nSpatialScheme >= OFFSET_FAST_SWEEPING_BOUND ? nContainment(pfDistancesMM, nCount) : 0;
         openvdb::FloatGrid::Ptr roInput = nGuard != 0 ? oGrid.deepCopy() : nullptr;
+        PicoGK::Interrupter oInterrupt;
         for (int32_t n = 0; n < nCount; n++)
         {
             const EReinit eReinit = nSpatialScheme == OFFSET_FAST_SWEEPING ? EReinit::Full
@@ -282,6 +283,7 @@ PICOGK_API void Voxels_OffsetTuned(     PKINSTANCE      hLib,
                                     || (nSpatialScheme == OFFSET_FAST_SWEEPING_SDF && n == 0) ? EReinit::None
                                                                                                : EReinit::Bounded;
             oGrid.setTree(OffsetBySweeping(oGrid, pfDistancesMM[n], eReinit));
+            oInterrupt.Check(); // stage boundary: the sweeping engine has no inner check
         }
         if (nGuard > 0)
             openvdb::tools::csgUnion(oGrid, *roInput);
@@ -290,7 +292,8 @@ PICOGK_API void Voxels_OffsetTuned(     PKINSTANCE      hLib,
         return;
     }
 
-    openvdb::tools::LevelSetFilter<openvdb::FloatGrid> oFilter(*roVoxels->roVdbGrid());
+    PicoGK::Interrupter oInterrupt;
+    openvdb::tools::LevelSetFilter<openvdb::FloatGrid> oFilter(*roVoxels->roVdbGrid(), oInterrupt.poBase());
 
     if (nSpatialScheme >= 0)
         oFilter.setSpatialScheme((openvdb::math::BiasedGradientScheme) nSpatialScheme);
@@ -300,4 +303,5 @@ PICOGK_API void Voxels_OffsetTuned(     PKINSTANCE      hLib,
     // OpenVDB treats offsets as inwards (PicoGKVdbVoxels.h:286).
     for (int32_t n = 0; n < nCount; n++)
         oFilter.offset(-pfDistancesMM[n]);
+    oInterrupt.ThrowIfHit();
 }

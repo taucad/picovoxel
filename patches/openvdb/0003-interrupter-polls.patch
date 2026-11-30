@@ -1,0 +1,175 @@
+OpenVDB 13.0 (7c03e1f0): interrupter polls where a long stage had none.
+Applies after 0001 and 0002. upstream/LEDGER.md U38.
+
+VolumeToMesh has no interrupter, unlike MeshToVolume and LevelSetFilter. This
+adds setInterrupter(util::NullInterrupter*) and polls it between the mesher's
+parallel stages; a true answer returns early with incomplete output the caller
+must discard.
+
+MeshToVolume polls once per narrow-band expansion iteration and around its
+renormalization, but one expansion iteration (ExpandNarrowband, exact triangle
+distances for every new band voxel) ran 100-450 ms unpolled on a mesh of
+848 k triangles at 0.08 mm voxels. ExpandNarrowband now polls once per mask
+leaf and cancels the TBB group on a true answer, when the caller's interrupter
+derives from util::NullInterrupter; two more polls split the renormalization
+passes.
+
+With no interrupter set, or a NullInterrupter, control flow and output are
+unchanged.
+--- a/openvdb/openvdb/tools/VolumeToMesh.h
++++ b/openvdb/openvdb/tools/VolumeToMesh.h
+@@ -15,6 +15,7 @@
+ #include <openvdb/tree/ValueAccessor.h>
+ #include <openvdb/util/Util.h> // for INVALID_IDX
+ #include <openvdb/util/Assert.h>
++#include <openvdb/util/NullInterrupter.h>
+ #include <openvdb/openvdb.h>
+ 
+ #include <tbb/blocked_range.h>
+@@ -206,6 +207,11 @@
+     ///         flatQuads() + flatQuadLeafOffsets()[n]. Flags are not produced
+     ///         (the uniform path only tags reference-meshing seams).
+     void enableFlatQuadOutput() { mFlatQuadsEnabled = true; }
++
++    /// @brief Optional interrupter, polled between the mesher's parallel stages.
++    /// On a true answer operator() returns early with incomplete output, which
++    /// the caller must discard (check the interrupter after the call).
++    void setInterrupter(util::NullInterrupter* interrupter) { mInterrupter = interrupter; }
+     bool flatQuadOutputActive() const { return mFlatQuadsActive; }
+     const Vec4I* flatQuads() const { return mFlatQuads.get(); }
+     const std::vector<size_t>& flatQuadLeafOffsets() const { return mFlatQuadOffsets; }
+@@ -293,6 +299,8 @@
+     bool mFlatQuadsEnabled = false, mFlatQuadsActive = false;
+     std::unique_ptr<Vec4I[]> mFlatQuads;
+     std::vector<size_t> mFlatQuadOffsets, mFlatQuadCounts;
++
++    util::NullInterrupter* mInterrupter = nullptr;
+ }; // struct VolumeToMesh
+ 
+ 
+@@ -5714,6 +5722,8 @@
+ 
+     if (intersectionTree.empty()) return;
+ 
++    if (util::wasInterrupted(mInterrupter)) return;
++
+     volume_to_mesh_internal::computeAuxiliaryData(
+          signFlagsTree, pointIndexTree, intersectionTree, inputTree, isovalue);
+ 
+@@ -5728,6 +5738,8 @@
+     const tbb::blocked_range<size_t> auxiliaryLeafNodeRange(0, signFlagsLeafNodes.size());
+ 
+ 
++    if (util::wasInterrupted(mInterrupter)) return;
++
+     // optionally collect auxiliary data from a reference volume.
+ 
+     Int16TreeType* refSignFlagsTree = nullptr;
+@@ -5826,6 +5838,8 @@
+     const bool referenceMeshing = refSignFlagsTree && refPointIndexTree && refInputTree;
+ 
+ 
++    if (util::wasInterrupted(mInterrupter)) return;
++
+     // adapt and count unique points
+ 
+     std::unique_ptr<Index32[]> leafNodeOffsets(new Index32[signFlagsLeafNodes.size()]);
+@@ -5879,6 +5893,8 @@
+     }
+ 
+ 
++    if (util::wasInterrupted(mInterrupter)) return;
++
+     // compute points
+ 
+     {
+@@ -5896,6 +5912,8 @@
+     }
+ 
+ 
++    if (util::wasInterrupted(mInterrupter)) return;
++
+     // compute polygons
+ 
+     mPolygonPoolListSize = signFlagsLeafNodes.size();
+--- a/openvdb/openvdb/tools/MeshToVolume.h
++++ b/openvdb/openvdb/tools/MeshToVolume.h
+@@ -2461,9 +2461,13 @@
+         , mExteriorBandWidth(rhs.mExteriorBandWidth)
+         , mInteriorBandWidth(rhs.mInteriorBandWidth)
+         , mVoxelSize(rhs.mVoxelSize)
++        , mInterrupter(rhs.mInterrupter)
+     {
+     }
+ 
++    /// Optional: polled once per mask leaf; a true answer cancels the group.
++    void setInterrupter(util::NullInterrupter* interrupter) { mInterrupter = interrupter; }
++
+     void join(ExpandNarrowband& rhs)
+     {
+         mDistNodes.insert(mDistNodes.end(), rhs.mDistNodes.begin(), rhs.mDistNodes.end());
+@@ -2492,6 +2496,11 @@
+ 
+         for (size_t n = range.begin(), N = range.end(); n < N; ++n) {
+ 
++            if (util::wasInterrupted(mInterrupter)) {
++                thread::cancelGroupExecution();
++                return;
++            }
++
+             BoolLeafNodeType& maskNode = *mMaskNodes[n];
+             if (maskNode.isEmpty()) continue;
+ 
+@@ -2763,6 +2772,7 @@
+     std::vector<Int32LeafNodeType*> mIndexNodes, mUpdatedIndexNodes;
+ 
+     const ValueType mExteriorBandWidth, mInteriorBandWidth, mVoxelSize;
++    util::NullInterrupter* mInterrupter = nullptr;
+ }; // struct ExpandNarrowband
+ 
+ 
+@@ -2798,10 +2808,12 @@
+     const MeshDataAdapter& mesh,
+     typename TreeType::ValueType exteriorBandWidth,
+     typename TreeType::ValueType interiorBandWidth,
+-    typename TreeType::ValueType voxelSize)
++    typename TreeType::ValueType voxelSize,
++    util::NullInterrupter* interrupter = nullptr)
+ {
+     ExpandNarrowband<TreeType, MeshDataAdapter> expandOp(maskNodes, maskTree,
+         distTree, indexTree, mesh, exteriorBandWidth, interiorBandWidth, voxelSize);
++    expandOp.setInterrupter(interrupter);
+ 
+     tbb::parallel_reduce(tbb::blocked_range<size_t>(0, maskNodes.size()), expandOp);
+ 
+@@ -3565,8 +3577,14 @@
+             tbb::parallel_for(range,
+                 mesh_to_volume_internal::DiffLeafNodeMask<TreeType>(distTree, maskNodes));
+ 
++            // Only an interrupter derived from util::NullInterrupter reaches the
++            // per-leaf poll; any other type keeps the per-iteration poll above.
++            util::NullInterrupter* leafInterrupter = nullptr;
++            if constexpr (std::is_base_of_v<util::NullInterrupter, Interrupter>) {
++                leafInterrupter = &interrupter;
++            }
+             mesh_to_volume_internal::expandNarrowband(distTree, indexTree, maskTree, maskNodes,
+-                mesh, exteriorWidth, interiorWidth, voxelSize);
++                mesh, exteriorWidth, interiorWidth, voxelSize, leafInterrupter);
+ 
+             if ((++count) >= maxIterations) break;
+             progress += step;
+@@ -3596,10 +3614,14 @@
+         tbb::parallel_for(tbb::blocked_range<size_t>(0, nodes.size()),
+             mesh_to_volume_internal::OffsetValues<TreeType>(nodes, -offset));
+ 
++        if (interrupter.wasInterrupted(95)) return distGrid;
++
+         tbb::parallel_for(tbb::blocked_range<size_t>(0, nodes.size()),
+             mesh_to_volume_internal::Renormalize<TreeType>(
+                 distTree, nodes, buffer.get(), voxelSize));
+ 
++        if (interrupter.wasInterrupted(97)) return distGrid;
++
+         tbb::parallel_for(tbb::blocked_range<size_t>(0, nodes.size()),
+             mesh_to_volume_internal::MinCombine<TreeType>(nodes, buffer.get()));
+ 
