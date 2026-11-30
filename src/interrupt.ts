@@ -6,7 +6,10 @@
 // the epoch to stop. A call is interrupted while nCancel equals the epoch it
 // captured, so a cancel aimed at a superseded call never stops the call after it.
 // Epoch 0 means "no epoch". The module only reads the words; the host writes them
-// with Atomics.
+// with Atomics. nCancel only moves forward: a late cancel of an older epoch never
+// replaces a newer one, and begin() sets it to the epoch it closes, so epochs
+// reused after the counter wraps start uncancelled. Epochs
+// are compared by signed 32-bit distance, which stays correct across the wrap.
 //
 // A synchronous native call blocks the thread that made it, so only another
 // agent can cancel it mid-call. On picovoxel/multi the memory is a
@@ -21,8 +24,11 @@ import type { Pico } from './session.ts';
 
 /**
  * Where a session's interrupt words live. Plain data: post it to the agent that
- * may cancel (a `SharedArrayBuffer` stays shared across `postMessage`) and pass
- * it to {@link cancelInterrupt} there.
+ * may cancel and pass it to {@link cancelInterrupt} there. Hand it to another
+ * agent only when {@link PicoInterrupt.shared} is true: a `SharedArrayBuffer`
+ * stays shared across `postMessage`, while a plain `ArrayBuffer` is copied, so a
+ * cancel written to the copy reaches nothing. On the serial build, cancel on the
+ * module's own agent, between calls.
  */
 export interface InterruptWords {
   /** The module's memory. Shared on `picovoxel/multi`, a plain `ArrayBuffer` on the serial build. */
@@ -50,7 +56,10 @@ export interface PicoInterrupt {
   /**
    * Cancels `epoch`, by default the open one. A call of that epoch throws
    * `PicoError` with code `PICO_INTERRUPTED` at its next check and keeps
-   * nothing: its operands are unchanged. A call of a later epoch is not stopped.
+   * nothing: its operands are unchanged, except a receiver passed with
+   * `{ consume: true }`, which is disposed as on any failure. A call of a later
+   * epoch is not stopped, and a cancel of an epoch older than one already
+   * cancelled does nothing.
    */
   cancel(epoch?: number): void;
 }
@@ -65,13 +74,23 @@ export interface PicoInterrupt {
  */
 export function cancelInterrupt(words: InterruptWords, epoch?: number): void {
   const view = new Int32Array(words.buffer);
-  Atomics.store(view, words.index + 1, epoch ?? Atomics.load(view, words.index));
+  const target = epoch ?? Atomics.load(view, words.index);
+  // Move the cancel word forward only, by signed 32-bit distance so the wrap
+  // orders correctly: a stale cancel arriving late must not replace a newer one.
+  // Retry when another agent wrote the word in between.
+  for (let current; ((target - (current = Atomics.load(view, words.index + 1))) | 0) > 0; ) {
+    Atomics.compareExchange(view, words.index + 1, current, target);
+  }
 }
 
 /**
  * Returns the interrupt control of `session`. Call `begin()` before a unit of
  * work, hand `words` to the agent that may cancel it, and catch
  * `PICO_INTERRUPTED` from the call that was stopped.
+ *
+ * The words belong to the module, not the session: every session made by one
+ * `runtime.createPico()` runtime shares them, and so shares one epoch counter.
+ * A cancel of an epoch stops any of those sessions' calls that captured it.
  *
  * @example
  * ```ts
@@ -96,12 +115,18 @@ export function createInterrupt(session: Pico): PicoInterrupt {
   };
   return {
     words,
-    shared: typeof SharedArrayBuffer !== 'undefined' && words.buffer instanceof SharedArrayBuffer,
+    // Not an ArrayBuffer means a SharedArrayBuffer, without naming a global
+    // that hosts lacking cross-origin isolation leave undefined.
+    shared: !(words.buffer instanceof ArrayBuffer),
     begin() {
       const view = new Int32Array(words.buffer);
       const next = (Atomics.load(view, words.index) + 1) | 0 || 1;
-      Atomics.store(view, words.index, next);
-      return next;
+      // Set the cancel word to the epoch just closed. That keeps nothing a call
+      // could match, drops a cancel left from before the counter wrapped (or aimed
+      // at an epoch never opened), and leaves a late cancel of a closed epoch
+      // nothing to move forward.
+      Atomics.store(view, words.index + 1, next - 1);
+      return Atomics.store(view, words.index, next);
     },
     cancel(epoch) {
       cancelInterrupt(words, epoch);

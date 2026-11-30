@@ -12,7 +12,7 @@
     "limit": "35.9 kB"
   },
   {
-    "name": "picovoxel/interrupt (316 B brotli, 2026-11-30)",
+    "name": "picovoxel/interrupt (316 B brotli, 2026-11-30; 321 B with the forward-only cancel word, 2026-11-30)",
     "path": "dist/interrupt.js",
     "limit": "330 B"
   },

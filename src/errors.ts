@@ -21,7 +21,8 @@
  * native code. `PICO_INVALID_HANDLE` means a native call was given a handle its
  * Library instance does not hold. `PICO_INTERRUPTED` means a native call was
  * stopped through `picovoxel/interrupt`: its epoch was cancelled before it
- * finished, nothing it produced was kept, and its operands are unchanged.
+ * finished, nothing it produced was kept, and its operands are unchanged
+ * (a receiver passed with `{ consume: true }` is disposed, as on any failure).
  */
 export type PicoErrorCode =
   | 'PICO_INVALID_HANDLE'
@@ -134,7 +135,8 @@ export function guard<A extends unknown[], R>(
         throw new PicoError(
           'PICO_INTERRUPTED',
           `${operation} was interrupted${detail ? ` (${detail})` : ''}: its epoch was cancelled through the ` +
-            'interrupt words before it finished. Nothing it produced was kept; its operands are unchanged.',
+            'interrupt words before it finished. Nothing it produced was kept; its operands are unchanged, ' +
+            'except a receiver passed with { consume: true }, which is disposed as on any failure.',
           { cause },
         );
       }

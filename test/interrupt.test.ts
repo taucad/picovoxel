@@ -54,6 +54,59 @@ test('epoch 0 is skipped when the counter wraps', () => {
   assert.equal(interrupt.begin(), 1);
 });
 
+test('a late cancel of an older epoch never replaces a newer one', () => {
+  const view = new Int32Array(interrupt.words.buffer);
+  const cancelWord = interrupt.words.index + 1;
+  const older = interrupt.begin();
+  const newer = interrupt.begin();
+  assert.equal(view[cancelWord], older, 'begin sets the cancel word to the epoch it closes');
+  interrupt.cancel(newer);
+  interrupt.cancel(older);
+  assert.equal(view[cancelWord], newer, 'the stale cancel was refused');
+  const later = interrupt.begin();
+  interrupt.cancel(later);
+  assert.equal(view[cancelWord], later, 'a later epoch moves the word forward');
+});
+
+test('a wrapped counter never reuses an epoch with a cancel left on it', () => {
+  const view = new Int32Array(interrupt.words.buffer);
+  const cancelWord = interrupt.words.index + 1;
+  view[interrupt.words.index] = -1;
+  view[cancelWord] = 1;
+  assert.equal(interrupt.begin(), 1);
+  assert.equal(view[cancelWord], 0, 'the cancel left on the reused epoch was dropped');
+  view[cancelWord] = 5;
+  assert.equal(interrupt.begin(), 2);
+  assert.equal(view[cancelWord], 1, 'a cancel ahead of the new epoch was dropped');
+  const sphere = pk.createVoxels({ shape: 'sphere', radius: 3 });
+  const before = sphere.gridHash().hash;
+  const reference = sphere.offset({ distance: 1 }).gridHash().hash;
+  interrupt.cancel(2);
+  expectInterrupted(() => sphere.offset({ distance: 1 }));
+  assert.equal(sphere.gridHash().hash, before);
+  interrupt.begin();
+  assert.equal(
+    sphere.offset({ distance: 1 }).gridHash().hash,
+    reference,
+    'the next epoch runs to completion',
+  );
+  sphere.dispose();
+});
+
+test('the cancel word orders epochs across the sign bit', () => {
+  const view = new Int32Array(interrupt.words.buffer);
+  const cancelWord = interrupt.words.index + 1;
+  view[interrupt.words.index] = 0x7fff_ffff;
+  const epoch = interrupt.begin();
+  assert.equal(epoch, -0x8000_0000, 'the counter crosses the sign bit');
+  assert.equal(view[cancelWord], 0x7fff_ffff, 'the closed epoch is the cancel word');
+  interrupt.cancel(0x7fff_fffe);
+  assert.equal(view[cancelWord], 0x7fff_ffff, 'an older epoch is refused');
+  interrupt.cancel(epoch);
+  assert.equal(view[cancelWord], epoch, 'the open epoch is later, though negative');
+  interrupt.begin();
+});
+
 test('a cancelled offset, smoothen and doubleOffset throw PICO_INTERRUPTED and keep nothing', () => {
   const sphere = pk.createVoxels({ shape: 'sphere', radius: 6 });
   const before = sphere.gridHash().hash;
@@ -157,10 +210,11 @@ test('picovoxel/multi: a cancel from another thread stops an offset in flight an
     let start = performance.now();
     const reference = sphere.offset({ distance: 1 }).gridHash().hash;
     const uninterrupted = performance.now() - start;
+    const delay = uninterrupted / 4;
 
     const worker = new Worker(CANCELLER, {
       eval: true,
-      workerData: { words: control.words, from, delay: uninterrupted / 4 },
+      workerData: { words: control.words, from, delay },
     });
     try {
       const cancelled = new Promise<{ epoch: number; at: number }>((resolve) =>
@@ -171,11 +225,16 @@ test('picovoxel/multi: a cancel from another thread stops an offset in flight an
       Atomics.notify(new Int32Array(control.words.buffer), control.words.index);
       start = performance.now();
       expectInterrupted(() => sphere.offset({ distance: 1 }));
-      const stopped = performance.timeOrigin + performance.now();
       const elapsed = performance.now() - start;
       const report = await cancelled;
       assert.equal(report.epoch, epoch, 'the canceller stopped the epoch the call captured');
-      assert.ok(report.at <= stopped, 'the call stopped after the cancel, not before it');
+      // The canceller's timer starts only after the notify above, so the cancel
+      // lands at least `delay` after it. A call that ran that long had entered
+      // native code before the cancel (Node timers may fire up to 1 ms early).
+      assert.ok(
+        elapsed >= delay - 2,
+        `the cancel landed after the call started (${elapsed.toFixed(1)} ms, delay ${delay.toFixed(1)} ms)`,
+      );
       assert.ok(
         elapsed < uninterrupted * 0.75,
         `the call stopped mid-flight (${elapsed.toFixed(1)} ms of ${uninterrupted.toFixed(1)} ms)`,

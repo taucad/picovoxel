@@ -193,7 +193,7 @@ try {
 }
 ```
 
-The check runs per step of the offset family, per mask leaf of the voxelizer and between the mesher's stages, so a cancel stops a call within a few tens of milliseconds on the pthreads build. A cancel that lands after a call's last check lets the call finish. Fills, booleans, GLB export and the inner loops of the fast-sweeping offset engine run to completion.
+The check runs per step of the offset family, per mask leaf of the voxelizer and between the mesher's stages, so on the pthreads build a cancel stops a call soon after it lands. That latency is a measurement, not a bound: on one host, a 1.69 M-voxel sphere at 0.08 mm, every one of 46 cancelled calls stopped within 46.3 ms. A cancel that lands after a call's last check lets the call finish. Fills, booleans, GLB export and the inner loops of the fast-sweeping offset engine run to completion.
 
 In-call stops need shared memory: `interrupt.shared` is true only on `picovoxel/multi` on a cross-origin isolated page or in Node. On the serial build a synchronous call blocks the only thread, so a cancel lands between calls and stops the next call of its epoch at its first check.
 
