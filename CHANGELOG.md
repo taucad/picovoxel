@@ -2,6 +2,30 @@
 
 Release entries are generated from Nx Version Plans. The first release is 0.1.0.
 
+## 0.4.0 (2026-11-30)
+
+### 🚀 Features
+
+- In-call cancellation: the new `picovoxel/interrupt` subpath stops a running offset, voxelize or mesh call from another thread. ([#58](https://github.com/taucad/picovoxel/pull/58))
+
+  `createInterrupt(pico)` returns `{ words, shared, begin(), cancel() }`. `begin()` opens an epoch that later native calls capture. `cancel(epoch)`, or `cancelInterrupt(words, epoch)` on any thread that received `words`, stops that epoch's calls at their next check.
+
+  A stopped call throws `PicoError` with the new code `PICO_INTERRUPTED`, keeps nothing it produced and leaves its operands unchanged. A cancel aimed at an earlier epoch never stops a later call.
+
+  In-call stops need `picovoxel/multi` with shared memory (`shared` is true); on the serial build a cancel lands between calls.
+
+  A call that is never cancelled returns the same bytes as before.
+
+  New raw export: `Library_pnInterruptWords`, the address of the two epoch words. PicoGKRuntime patch 0010 and openvdb patch 0003 add the interrupter and its polls.
+
+### 🩹 Fixes
+
+- `picovoxel/interrupt` now moves the cancel word forward only. A late cancel of an older epoch no longer replaces a newer one, and `begin()` drops a cancel left from before the epoch counter wrapped. `shared` no longer reads the `SharedArrayBuffer` global. ([#59](https://github.com/taucad/picovoxel/pull/59))
+
+### ❤️ Thank You
+
+- Richard Fontein @rifont
+
 ## 0.3.0 (2026-11-17)
 
 ### 🚀 Features
