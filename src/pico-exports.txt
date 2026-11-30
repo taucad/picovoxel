@@ -154,6 +154,7 @@ _Tape_EvaluatePoints
 _Lattice_AddBeams
 _Lattice_AddSpheres
 _Library_nExceptionKind
+_Library_pnInterruptWords
 _Voxels_GetProperties
 _Voxels_GetGridHash
 _Voxels_DensifyInterior

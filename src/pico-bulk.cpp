@@ -219,7 +219,8 @@ PICOGK_API int32_t Lattice_AddSpheres(PKINSTANCE   hLib,
 typedef void (*PKPFnRethrow)();
 
 /// Calls pfnRethrow and classifies what it throws: 1 for std::bad_alloc (including
-/// std::bad_array_new_length), 0 for any other C++ exception or no throw.
+/// std::bad_array_new_length), 2 for PicoGK::Interrupted (a call stopped by the
+/// host's cancel word), 0 for any other C++ exception or no throw.
 PICOGK_API int32_t Library_nExceptionKind(PKPFnRethrow pfnRethrow)
 {
     int32_t nKind = 0;
@@ -231,8 +232,21 @@ PICOGK_API int32_t Library_nExceptionKind(PKPFnRethrow pfnRethrow)
     {
         nKind = 1;
     }
+    catch (const PicoGK::Interrupted&)
+    {
+        nKind = 2;
+    }
     catch (...)
     {
     }
     return nKind;
+}
+
+
+/// The address of the two interrupt words (PicoGKInterrupt.h): nCall at +0, the
+/// epoch of the next interruptible call; nCancel at +4, the epoch to stop. The host
+/// writes both with Atomics on the module's memory; the module only reads them.
+PICOGK_API uint32_t* Library_pnInterruptWords()
+{
+    return reinterpret_cast<uint32_t*>(&PicoGK::g_oInterruptWords);
 }

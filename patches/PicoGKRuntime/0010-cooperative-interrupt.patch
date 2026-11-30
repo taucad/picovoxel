@@ -1,0 +1,197 @@
+PicoGKRuntime 26.2 (0f26321c): cooperative in-call interruption. Applies after
+0001-0009; needs openvdb 0003-interrupter-polls. upstream/LEDGER.md U37.
+
+Adds Source/PicoGKInterrupt.h: two 32-bit epoch words the host writes from any
+agent sharing the memory, and an Interrupter derived from
+openvdb::util::NullInterrupter. The offset family's LevelSetFilter, the
+voxelizer's meshToLevelSet and the mesher receive it as their NullInterrupter,
+so each tool keeps its existing instantiation; a call that observed the cancel
+throws PicoGK::Interrupted instead of returning a partial grid or mesh. A call
+that never observed one returns the same bytes as before.
+--- /dev/null
++++ b/Source/PicoGKInterrupt.h
+@@ -0,0 +1,97 @@
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++// Cooperative in-call interruption.
++//
++// Two 32-bit words in linear memory: nCall is the epoch of the native call
++// the host is about to run, nCancel the epoch a host asked to stop. A call
++// captures nCall when its Interrupter is constructed and reports itself
++// interrupted while nCancel equals that epoch. Nothing here writes either
++// word: the host does, from any agent that shares the memory (on the pthreads
++// build, a second worker or the main thread holding the SharedArrayBuffer).
++//
++// Interrupter derives from openvdb::util::NullInterrupter and is handed to
++// OpenVDB as a NullInterrupter, so every tool keeps the instantiation it has
++// today (the explicit LevelSetFilter<FloatGrid> one included); only the
++// virtual wasInterrupted() changes. OpenVDB's parallel bodies answer a true
++// with thread::cancelGroupExecution(), which cancels the TBB group's pending
++// tasks; the serial loop around them checks again and returns early. The
++// caller then throws Interrupted, so a half-finished grid never reaches a
++// handle the facade keeps (the facade mutates a copy and frees it on throw).
++// A call that never observed the interrupt returns its full result.
++//
++
++#ifndef PICOGK_INTERRUPT_H_
++#define PICOGK_INTERRUPT_H_
++
++#include <atomic>
++#include <cstdint>
++#include <stdexcept>
++
++#include <openvdb/util/NullInterrupter.h>
++
++namespace PicoGK
++{
++
++struct InterruptWords
++{
++    std::atomic<uint32_t> nCall{0};
++    std::atomic<uint32_t> nCancel{0};
++};
++
++static_assert(sizeof(InterruptWords) == 8, "two 32-bit words the host indexes");
++
++inline InterruptWords g_oInterruptWords;
++
++class Interrupted : public std::runtime_error
++{
++public:
++    Interrupted() : std::runtime_error("PicoGK call interrupted") {}
++};
++
++class Interrupter final : public openvdb::util::NullInterrupter
++{
++public:
++    Interrupter()
++        : m_nCall(g_oInterruptWords.nCall.load(std::memory_order_acquire))
++    {}
++
++    bool wasInterrupted(int /*nPercent*/ = -1) override
++    {
++        if (m_bHit.load(std::memory_order_relaxed))
++            return true;
++
++        if ((m_nCall != 0) &&
++            (g_oInterruptWords.nCancel.load(std::memory_order_relaxed) == m_nCall))
++        {
++            m_bHit.store(true, std::memory_order_relaxed);
++            return true;
++        }
++
++        return false;
++    }
++
++    /// Throws Interrupted when any check during the call answered true.
++    void ThrowIfHit() const
++    {
++        if (m_bHit.load(std::memory_order_relaxed))
++            throw Interrupted();
++    }
++
++    /// Polls once, then throws if interrupted: for serial stage boundaries.
++    void Check()
++    {
++        if (wasInterrupted())
++            throw Interrupted();
++    }
++
++    openvdb::util::NullInterrupter* poBase() { return this; }
++
++private:
++    const uint32_t      m_nCall;
++    std::atomic<bool>   m_bHit{false};
++};
++
++} // namespace PicoGK
++
++#endif
+--- a/Source/PicoGKVdbVoxels.h
++++ b/Source/PicoGKVdbVoxels.h
+@@ -49,6 +49,7 @@
+ #include <openvdb/tools/LevelSetTubes.h>
+ #include <openvdb/tools/LevelSetDilatedMesh.h>
+ 
++#include "PicoGKInterrupt.h"
+ #include "PicoGKMesh.h"
+ #include "PicoGKTrace.h"
+ 
+@@ -281,10 +282,12 @@
+         // Create a clean level set with the extended size narrow band
+         RebuildGrid(std::abs(fSize));
+         
+-        openvdb::tools::LevelSetFilter<openvdb::FloatGrid> oFilter(*m_roGrid);
++        Interrupter oInterrupt;
++        openvdb::tools::LevelSetFilter<openvdb::FloatGrid> oFilter(*m_roGrid, oInterrupt.poBase());
+         
+         // OpenVDB treats offsets as inwards
+         oFilter.offset(-fSize);
++        oInterrupt.ThrowIfHit();
+         
+         RebuildGrid();
+     }
+@@ -298,11 +301,13 @@
+         float fNarrowBandMM = std::max(std::abs(fSize1), std::abs(fSize2));
+         RebuildGrid(fNarrowBandMM);
+         
+-        openvdb::tools::LevelSetFilter<openvdb::FloatGrid> oFilter(*m_roGrid);
++        Interrupter oInterrupt;
++        openvdb::tools::LevelSetFilter<openvdb::FloatGrid> oFilter(*m_roGrid, oInterrupt.poBase());
+         
+         // OpenVDB treats offsets as inwards
+         oFilter.offset(-fSize1);
+         oFilter.offset(-fSize2);
++        oInterrupt.ThrowIfHit();
+         
+         RebuildGrid();
+     }
+@@ -314,7 +319,8 @@
+         // Create a clean level set with the extended size narrow band
+         RebuildGrid(std::abs(fSize));
+         
+-        openvdb::tools::LevelSetFilter<openvdb::FloatGrid> oFilter(*m_roGrid);
++        Interrupter oInterrupt;
++        openvdb::tools::LevelSetFilter<openvdb::FloatGrid> oFilter(*m_roGrid, oInterrupt.poBase());
+         
+         // offset inwards first
+         oFilter.offset(-fSize);
+@@ -325,6 +331,7 @@
+         // offset inwards again. Now we are back where we started
+         // but have lost a lot of detail = smooth
+         oFilter.offset(-fSize);
++        oInterrupt.ThrowIfHit();
+         
+         RebuildGrid();
+     }
+@@ -440,7 +447,10 @@
+                                                 bAdaptive && bRelax);
+         if (!bAdaptive)
+             oMesher.enableFlatQuadOutput();
++        Interrupter oInterrupt;
++        oMesher.setInterrupter(oInterrupt.poBase());
+         oMesher(*m_roGrid);
++        oInterrupt.ThrowIfHit(); // the mesher stopped between stages: discard
+ 
+         const size_t nPools = oMesher.polygonPoolListSize();
+         const openvdb::tools::PolygonPoolList& roPools = oMesher.polygonPoolList();
+@@ -1058,10 +1068,17 @@
+         openvdb::math::Transform::Ptr roTransform
+             = openvdb::math::Transform::createLinearTransform(oVoxelSize);
+ 
+-        return openvdb::tools::meshToLevelSet<openvdb::FloatGrid>(  *roTransform,
++        // Handed over as the NullInterrupter base: the same instantiation the
++        // interrupter-less overload builds, with a virtual check that can answer.
++        Interrupter oInterrupt;
++        FloatGrid::Ptr roGrid
++            = openvdb::tools::meshToLevelSet<openvdb::FloatGrid>(   *oInterrupt.poBase(),
++                                                                    *roTransform,
+                                                                     (const std::vector<openvdb::Vec3s>&) oMesh.vVertices(),
+                                                                     (const std::vector<openvdb::Vec3I>&) oMesh.vTriangles(),
+                                                                     nHalfWidth);
++        oInterrupt.ThrowIfHit();
++        return roGrid;
+     }
+     
+     template <class TAccessor>

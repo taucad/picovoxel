@@ -67,8 +67,12 @@ export const CEILINGS = {
   // plus 0.5% (rounded up). Then 6,358,882 raw (+377, CI run on 1d1d0e1): the
   // review fixes to src/pico-park.cpp and src/k7codec.c (bounded block sizes,
   // reserved slot vectors, the non-allocating drain); gzip-9 1,348,449 and
-  // brotli-11 581,324, plus 0.5%.
-  serial: { raw: 6_358_882, gzip: 1_355_192, brotli: 584_231 },
+  // brotli-11 581,324, plus 0.5%. Then 6,359,730 raw (+848, local build):
+  // cooperative interruption, the Interrupter checks in the offset family,
+  // voxelizer and mesher (patches/PicoGKRuntime/0010, patches/openvdb/0003) and
+  // Library_pnInterruptWords in src/pico-bulk.cpp; gzip-9 1,353,436 and
+  // brotli-11 581,183 stay under the compressed ceilings.
+  serial: { raw: 6_359_730, gzip: 1_355_192, brotli: 584_231 },
   // emcc 5.0.1, the same local build: 6,335,092 raw (+198,128); gzip-9 1,355,263
   // and brotli-11 589,958, plus 0.5% for the compressed ceilings. Then 6,345,219
   // raw (+10,127, same cause as serial); gzip-9 1,357,291 and brotli-11 591,620,
@@ -85,8 +89,10 @@ export const CEILINGS = {
   // build), plus 0.5%. Then 6,409,935 raw (+538, CI run on 1d1d0e1): the
   // review fixes to src/pico-park.cpp (bounded block sizes, reserved slot
   // vectors, the non-allocating drain and the joined pipelined callbacks);
-  // gzip-9 1,402,394 and brotli-11 612,731, plus 0.5%.
-  multi: { raw: 6_409_935, gzip: 1_409_406, brotli: 615_795 },
+  // gzip-9 1,402,394 and brotli-11 612,731, plus 0.5%. Then 6,410,587 raw
+  // (+652, local build, same cause as serial); gzip-9 1,403,977 and brotli-11
+  // 613,808 stay under the compressed ceilings.
+  multi: { raw: 6_410_587, gzip: 1_409_406, brotli: 615_795 },
 };
 
 /** Byte counts and digest for one file. */

@@ -1586,6 +1586,47 @@ test('Library_nExceptionKind — a bogus-handle throw rethrown into the module i
   });
 });
 
+test('Library_pnInterruptWords — a cancelled epoch stops an offset and the next epoch runs it', () => {
+  withLib(0.5, (lib) => {
+    const words = fns.Library_pnInterruptWords() >>> 2;
+    const view = () => new Int32Array(module.HEAPU8.buffer);
+    const sphere = sphereOf(lib, 4);
+    const reference = fns.Voxels_hCreateCopy(lib, sphere);
+    const grown = fns.Voxels_hCreateCopy(lib, sphere);
+    try {
+      view()[words] = 41; // the epoch the next call captures
+      view()[words + 1] = 41; // ...already cancelled
+      let thrown = null;
+      try {
+        fns.Voxels_Offset(lib, grown, 1);
+      } catch (e) {
+        thrown = e;
+      }
+      assert.ok(thrown instanceof WebAssembly.Exception, 'the cancelled offset throws across the ABI');
+      const rethrow = module.addFunction(() => {
+        throw thrown;
+      }, 'v');
+      try {
+        assert.equal(fns.Library_nExceptionKind(rethrow), 2, 'PicoGK::Interrupted is kind 2');
+      } finally {
+        module.removeFunction(rethrow);
+      }
+      view()[words] = 42; // a new epoch: the cancel of 41 no longer applies
+      fns.Voxels_Offset(lib, reference, 1);
+      fns.Voxels_Offset(lib, grown, 1);
+      assert.ok(
+        fns.Voxels_bIsEqual(lib, grown, reference),
+        'the next epoch offsets as an uninterrupted call',
+      );
+      assert.ok(!fns.Voxels_bIsEqual(lib, grown, sphere), 'premise: the offset changed the grid');
+    } finally {
+      view()[words] = 0;
+      view()[words + 1] = 0;
+      for (const h of [sphere, reference, grown]) fns.Voxels_Destroy(lib, h);
+    }
+  });
+});
+
 // ── The R14 gate ───────────────────────────────────────────────────────────────
 after(() => {
   // The multi artifact (PICOVOXEL_R14_ARTIFACT=multi) keeps pthread workers alive.
