@@ -394,7 +394,10 @@ node dotnet/build-compiler.mjs /absolute/sdk/dotnet ~/.nuget/packages build/comp
 A prebuilt browser host that loads newly compiled C# imports
 `browser/AuthoringRetention.props` after defining its assembly name and
 `browser-wasm` runtime identifier. This retains the host, PicoGK and the listed
-framework APIs independently of example programs. It preserves IL after AOT,
+framework APIs independently of example programs. The list covers what authored
+models commonly name, including the `CollectionsMarshal` calls a `List<T>`
+collection expression compiles to; anything else stays trimmed, so a host that
+compiles at run time should check a model's references against its runtime. It preserves IL after AOT,
 enables reflection JSON and keeps constructor parameter names. Host types also
 need their property getters retained for serialization; keeping parameter names
 alone does not preserve those getters.

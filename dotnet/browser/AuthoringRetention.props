@@ -24,6 +24,20 @@
     <TrimmerRootAssembly Include="System.Threading" />
     <!-- Library.Go exposes ThreadStart; dynamically emitted IL references this facade. -->
     <TrimmerRootAssembly Include="System.Threading.Thread" />
+    <!-- Runtime-authored IL names these too, and the host keeps little or none of them on its own: a List<T>
+         collection expression compiles to CollectionsMarshal, and authors reach for Vector128, the concurrent
+         collections, Parallel, ThreadPool, UTF8Encoding, DescriptionAttribute, ObservableCollection and
+         StackTrace. Larger, rarer assemblies (Regex, PLINQ, XML, compression) stay trimmed; a host that
+         compiles at run time should refuse a model that names what its runtime lacks. -->
+    <TrimmerRootAssembly Include="System.Runtime.InteropServices" />
+    <TrimmerRootAssembly Include="System.Runtime.Intrinsics" />
+    <TrimmerRootAssembly Include="System.Collections.Concurrent" />
+    <TrimmerRootAssembly Include="System.Threading.Tasks.Parallel" />
+    <TrimmerRootAssembly Include="System.Threading.ThreadPool" />
+    <TrimmerRootAssembly Include="System.Text.Encoding.Extensions" />
+    <TrimmerRootAssembly Include="System.ComponentModel.Primitives" />
+    <TrimmerRootAssembly Include="System.ObjectModel" />
+    <TrimmerRootAssembly Include="System.Diagnostics.StackTrace" />
   </ItemGroup>
   <Target Name="ValidatePicoGKAuthoringRetention" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(RuntimeIdentifier)' != 'browser-wasm'" Text="PicoGK authoring retention requires browser-wasm." />
