@@ -2,6 +2,16 @@
 
 Release entries are generated from Nx Version Plans. The first release is 0.1.0.
 
+## 0.4.1 (2026-12-11)
+
+### 🩹 Fixes
+
+- The package homepage is now https://picovoxel.xyz. ([#61](https://github.com/taucad/picovoxel/pull/61))
+
+### ❤️ Thank You
+
+- Richard Fontein @rifont
+
 ## 0.4.0 (2026-11-30)
 
 ### 🚀 Features
